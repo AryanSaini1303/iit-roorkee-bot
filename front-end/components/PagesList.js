@@ -1,8 +1,30 @@
 import { useState } from 'react';
 import styles from './PagesList.module.css';
 
+const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL;
+
 export default function PagesList({ idx, pagesData, func, setClickIndex }) {
   const [visible, setVisible] = useState(true);
+  const [downloading, setDownloading] = useState(null); // pdf name
+  const [downloadError, setDownloadError] = useState(false);
+
+  const downloadPdf = async (e, name) => {
+    e.stopPropagation();
+    setDownloading(name);
+    setDownloadError(false);
+    try {
+      const res = await fetch(
+        `${BACKEND_URL}/getViewUrl?filename=${encodeURIComponent(`${name}.pdf`)}&download=true`,
+      );
+      if (!res.ok) throw new Error(`Failed to fetch download URL: ${res.status}`);
+      window.location.assign((await res.json()).viewUrl);
+    } catch (err) {
+      console.error(err);
+      setDownloadError(true);
+    } finally {
+      setDownloading(null);
+    }
+  };
 
   if (!pagesData || !pagesData[idx] || !visible) return null;
   // console.log(pagesData[idx]);
@@ -39,6 +61,27 @@ export default function PagesList({ idx, pagesData, func, setClickIndex }) {
       <ol className={styles.list}>
         {Object.keys(pagesData[idx]).map((pdf, index) => (
           <li key={index} className={styles.listItem}>
+            <button
+              className={styles.downloadBtn}
+              onClick={(e) => downloadPdf(e, pdf)}
+              disabled={downloading === pdf}
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                width="1em"
+                height="1em"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14" />
+              </svg>
+              {downloading === pdf ? 'Preparing…' : 'Download PDF'}
+            </button>
             <span className={styles.pdfName}>{pdf}</span>
             <ul className={styles.pageList}>
               {pagesData[idx][pdf].map((pageNum, i) => (
@@ -60,6 +103,11 @@ export default function PagesList({ idx, pagesData, func, setClickIndex }) {
           </li>
         ))}
       </ol>
+      {downloadError && (
+        <p className={styles.downloadError}>
+          Couldn&apos;t start the download. Please try again.
+        </p>
+      )}
     </div>
   );
 }
