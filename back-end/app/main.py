@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware #type: ignore
 import os
 import json
 import secrets
+from urllib.parse import quote
 import fitz #type: ignore
 import re
 import chromadb #type: ignore
@@ -542,11 +543,17 @@ async def list_pdfs(x_origin: str = Header(None)):
 
 
 @app.get("/getViewUrl")
-def get_view_url(filename: str):
+def get_view_url(filename: str, download: bool = False):
     key = f"pdfs/{filename}"
+    params = {"Bucket": S3_BUCKET, "Key": key}
+    if download:
+        # makes the browser save the file instead of opening it
+        params["ResponseContentDisposition"] = (
+            f"attachment; filename*=UTF-8''{quote(filename)}"
+        )
     view_url = s3_client.generate_presigned_url(
         "get_object",
-        Params={"Bucket": S3_BUCKET, "Key": key},
+        Params=params,
         ExpiresIn=3600
     )
     return {"viewUrl": view_url}
