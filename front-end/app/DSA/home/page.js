@@ -473,7 +473,8 @@ export default function HomePage() {
   function handleSubmit(e) {
     e.preventDefault();
     if (!isVerified) return;
-    setQuery(e.target.query.value);
+    // Enter key: target is the textarea (has .form); send button: target is the form
+    setQuery((e.target.form ?? e.target).query.value);
     setValue('');
   }
 

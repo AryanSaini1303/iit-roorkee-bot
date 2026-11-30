@@ -10,6 +10,7 @@ import secrets
 from urllib.parse import quote
 import fitz #type: ignore
 import re
+from fastapi.responses import RedirectResponse #type: ignore
 import chromadb #type: ignore
 from openai import OpenAI #type: ignore
 from dotenv import load_dotenv #type: ignore
@@ -285,6 +286,8 @@ def create_reference_link(conversation_id: int, bot_index: int) -> str:
 def build_whatsapp_reply(answer: str, ref_token: str | None, origin: str) -> str:
     """Answer + reference link + mode footer. The answer is trimmed (never the
     suffix) so the link and footer always fit inside WhatsApp's length cap."""
+    # WhatsApp doesn't render markdown links; show "text: url" so the URL stays tappable
+    answer = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"\1: \2", answer)
     suffix = ""
     if ref_token:
         suffix += f"\n\n📄 *References:*\n{REFERENCE_BASE_URL}/ref/{ref_token}"
@@ -557,6 +560,27 @@ def get_view_url(filename: str, download: bool = False):
         ExpiresIn=3600
     )
     return {"viewUrl": view_url}
+
+@app.get("/download-pdf")
+def download_pdf(name: str):
+    """Permanent link used in chat answers: redirects to a fresh short-lived download URL."""
+    if "/" in name or ".." in name:
+        raise HTTPException(status_code=400, detail="Invalid name")
+    key = f"pdfs/{name}.pdf"
+    try:
+        s3_client.head_object(Bucket=S3_BUCKET, Key=key)
+    except Exception:
+        raise HTTPException(status_code=404, detail="PDF not found")
+    url = s3_client.generate_presigned_url(
+        "get_object",
+        Params={
+            "Bucket": S3_BUCKET,
+            "Key": key,
+            "ResponseContentDisposition": f"attachment; filename*=UTF-8''{quote(name)}.pdf",
+        },
+        ExpiresIn=300,
+    )
+    return RedirectResponse(url, status_code=302)
 
 @app.delete("/delete-pdf")
 def delete_pdf(pdf_name: str, x_origin: str = Header(None)):

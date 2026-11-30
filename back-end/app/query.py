@@ -4,11 +4,13 @@ import chromadb  # type:ignore
 from dotenv import load_dotenv  # type:ignore
 import json
 from datetime import date
+from urllib.parse import quote
 # import requests
 
 load_dotenv()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 client = OpenAI(api_key=OPENAI_API_KEY)
+API_BASE_URL = os.getenv("API_BASE_URL", "https://api.damchat.in")
 
 chroma_client = chromadb.PersistentClient(path="./CWC_DB")
 chroma_client1 = chromadb.PersistentClient(path="./DSA_DB")
@@ -21,6 +23,17 @@ META_MAP = {
     "DSA": chroma_client1.get_or_create_collection(name="DSA_METADATA"),
 }
 
+def download_answer(requested, unique_docs):
+    """Answer for 'give me the PDF': a permanent link that redirects to a fresh signed URL."""
+    by_lower = {name.lower(): name for name in unique_docs}
+    name = by_lower.get(str(requested or "").lower().removesuffix(".pdf").strip())
+    if name:
+        return f"Here is the PDF you asked for, **{name}**:\n\n[Download {name} (PDF)]({API_BASE_URL}/download-pdf?name={quote(name)})"
+    if not unique_docs:
+        return "There are no PDFs in the knowledge base yet."
+    listing = "\n".join(f"- {n}" for n in sorted(unique_docs))
+    return f"Which PDF would you like to download? These are available:\n\n{listing}\n\nTell me the name and I'll send the download link."
+
 def get_answer(question: str, conversation: list, origin:str, top_k: int = 20,):
     # print(f"Origin: {origin}")
     if conversation is None:
@@ -28,6 +41,16 @@ def get_answer(question: str, conversation: list, origin:str, top_k: int = 20,):
     context=""
     pages=set()
     context_json=[]
+
+    # PDFs in the knowledge base (the classifier needs them to resolve download requests)
+    unique_docs = set()
+    collection=DOCS_MAP[origin]
+    collection1=META_MAP[origin]
+    all_items = collection.get(include=["metadatas"])
+    for meta in all_items['metadatas']:
+        fname = meta.get("pdf_name")
+        if fname:
+            unique_docs.add(fname)
 
     initialCompletion = client.chat.completions.create(
         model="gpt-4o-mini",  # cheaper + faster than gpt-4.1, perfect for rewriting
@@ -64,6 +87,9 @@ def get_answer(question: str, conversation: list, origin:str, top_k: int = 20,):
                     "(e.g., 'Which PDFs do you have?', 'How many pages are there?').\n\n"
 
                     "### Query Types:\n"
+                    "- **download_request**: The user asks to download, get, send or share a PDF/document/file itself "
+                    "(e.g. 'give me the Dam Safety Act pdf', 'I want to download the guidelines'). "
+                    "This is NOT a question about the document's content.\n"
                     "- **small_talk**: Casual conversation, greetings, or chit-chat.\n"
                     "- **question**: Standard academic/document-related question (not about images).\n"
                     "- **image_question**: Any query that explicitly refers to an image, describes an image, "
@@ -91,6 +117,16 @@ def get_answer(question: str, conversation: list, origin:str, top_k: int = 20,):
                     "  \"category\": \"<one of: Document-Specific, Cross-Document, Contextual, Meta>\"\n"
                     "}\n\n"
 
+                    "- For download requests (use category \"Meta\"; pdf_name must be copied EXACTLY from the "
+                    "available PDFs below, or null if no single PDF clearly matches):\n"
+                    "{\n"
+                    "  \"query_type\": \"download_request\",\n"
+                    "  \"query\": \"<the user's request>\",\n"
+                    "  \"category\": \"Meta\",\n"
+                    "  \"pdf_name\": \"<exact available PDF name or null>\"\n"
+                    "}\n\n"
+                    f"Available PDFs: {sorted(unique_docs)}\n\n"
+
                     "Respond only with a valid JSON object — no explanation, no extra text."
                 )
 
@@ -112,16 +148,9 @@ def get_answer(question: str, conversation: list, origin:str, top_k: int = 20,):
     # print(query)
     # print(f"new query constructed")
     # return "",[],"",{}
-    # Storing the pdfs that are used in the database to a set
-    unique_docs = set()
-    collection=DOCS_MAP[origin]
-    collection1=META_MAP[origin]
-    all_items = collection.get(include=["metadatas"])
-    for meta in all_items['metadatas']:
-        fname = meta.get("pdf_name")
-        if fname:
-            unique_docs.add(fname)
-            
+    if query['query_type'] == "download_request":
+        return download_answer(query.get("pdf_name"), unique_docs), [], query.get('category', 'Meta'), []
+
     if(query['query_type']=="question"):
         # print(conversation)
         query_embedding = client.embeddings.create(
